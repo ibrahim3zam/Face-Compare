@@ -1,0 +1,13 @@
+node_modules/
+
+# Build and packaging output
+/build/
+/dist/
+/out/
+/release/
+/face-match-tool.zip
+
+# Operating system metadata
+Thumbs.db
+desktop.ini
+.DS_Store

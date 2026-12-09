@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Face Match Tool</title>
+  <link rel="icon" href="data:,">
+  <style>
+    body {
+      margin: 32px;
+      font: 16px system-ui, sans-serif;
+      color: #17202a;
+      background: #f7f8fa;
+    }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 20px;
+      margin-bottom: 20px;
+    }
+    .card {
+      padding: 16px;
+      border: 1px solid #d7dce2;
+      border-radius: 8px;
+      background: white;
+    }
+    h2 {
+      margin: 0 0 12px;
+      font-size: 18px;
+    }
+    .preview {
+      display: grid;
+      height: 280px;
+      grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+      place-items: center;
+      overflow: hidden;
+      background: #eef1f4;
+    }
+    .preview img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+    .filename {
+      min-height: 1.5em;
+      margin: 8px 0;
+      overflow-wrap: anywhere;
+    }
+    button {
+      padding: 6px 12px;
+      font: inherit;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="cards">
+      <section class="card" aria-labelledby="face-1">
+        <h2 id="face-1">Face 1</h2>
+        <div class="preview">
+          <span>No image selected</span>
+          <img alt="Face 1 preview" hidden>
+        </div>
+        <p class="filename"></p>
+        <button type="button" class="choose">Choose image</button>
+      </section>
+      <section class="card" aria-labelledby="face-2">
+        <h2 id="face-2">Face 2</h2>
+        <div class="preview">
+          <span>No image selected</span>
+          <img alt="Face 2 preview" hidden>
+        </div>
+        <p class="filename"></p>
+        <button type="button" class="choose">Choose image</button>
+      </section>
+    </div>
+    <input id="image-picker" type="file" accept="image/*" hidden>
+    <button type="button" id="compare" disabled>Compare</button>
+    <div id="status" role="status">
+      <div id="model-status"></div>
+      <div id="selection-status"></div>
+    </div>
+    <div id="result" aria-live="polite"></div>
+  </main>
+  <script type="module" src="./renderer.js"></script>
+</body>
+</html>
