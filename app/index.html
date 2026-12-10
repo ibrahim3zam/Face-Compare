@@ -27,6 +27,7 @@
       height: 100%;
       opacity: .14;
       pointer-events: none;
+      mask-image: radial-gradient(ellipse at center, #000 45%, rgb(0 0 0 / 85%) 72%, transparent 100%);
     }
     .shell {
       position: relative;
@@ -330,11 +331,8 @@
         <path d="M0 15H30M15 0V30" fill="none" stroke="#0f766e" stroke-width="0.7"/>
         <circle cx="15" cy="15" r="2.2" fill="#0f766e"/>
       </pattern>
-      <clipPath id="landmark-ellipse">
-        <ellipse cx="945" cy="392" rx="218" ry="365"/>
-      </clipPath>
     </defs>
-    <rect width="1200" height="800" fill="url(#landmark-grid)" clip-path="url(#landmark-ellipse)"/>
+    <rect width="1200" height="800" fill="url(#landmark-grid)"/>
   </svg>
   <main class="shell">
     <header class="app-header">

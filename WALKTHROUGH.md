@@ -2,7 +2,7 @@
 
 ## 1. What the app does
 
-Face Match Tool is a desktop app that lets you select and preview two photos side by side. When you click **Compare**, it finds a face in each photo and compares a set of numbers that describes each face. It shows **Match** or **No Match** with a similarity score, or explains what went wrong if it cannot compare the photos.
+Face Match Tool is a desktop app that lets you select and preview two photos side by side. When you click **Compare**, it finds faces in both photos and selects the highest-confidence face in each, with boxes you can click to change the selection. It shows **Match**, **No Match**, or **Uncertain** with a similarity score, or explains what went wrong if it cannot compare the photos.
 
 ## 2. File and folder map
 
@@ -11,10 +11,10 @@ Face Match Tool is a desktop app that lets you select and preview two photos sid
 | `package.json` | Pins Electron and Human and defines `npm start`, which runs `electron .` with `main.js` as the entry point. | npm loses the project's start command and dependency declarations. |
 | `package-lock.json` | Records the exact dependency tree for this checkout, including indirect dependencies. | An existing install can still run. The next `npm install` generates a new lockfile and may resolve different indirect versions. |
 | `main.js` | Starts the local HTTP server, opens the Electron window, handles the native picker, and reads the file the user selects. | Electron cannot start the app. |
-| `preload.js` | Exposes `window.api.pickImage()` to the page through Electron's bridge. | The page can still render, but **Choose image** cannot call the native picker and shows an error. |
+| `preload.js` | Exposes `window.api.pickImage()` to the page through Electron's bridge. | Electron cannot load the bridge, so the renderer falls back to the browser file input when it finds no `window.api`. |
 | `app/` | Holds the files served to the window. | Startup fails when the main process tries to resolve the server's root directory. |
-| `app/index.html` | Defines the two cards, buttons, status and result areas, and the inline styles. It loads `renderer.js` as a module. | The window's page request gets HTTP 404. |
-| `app/renderer.js` | Handles clicks, previews, model loading, face detection, and result display. | The page layout appears, but the buttons have no handlers and **Compare** stays disabled. |
+| `app/index.html` | Defines the two cards, controls, status and result areas, **How it works** panel, and inline styles. It loads `renderer.js` as a module. | The window's page request gets HTTP 404. |
+| `app/renderer.js` | Handles image selection, previews, shortcuts, model loading, face detection, face choice, and result display. | The page layout appears, but the buttons have no handlers and **Compare** stays disabled. |
 | `app/vendor/` | Holds the browser-ready Human library used by the renderer. | Removing it also removes the renderer's Human import, so the renderer module never starts. |
 | `app/vendor/human.esm.js` | Provides the Human class and its browser-side model and matching code. | The module import gets HTTP 404, so previews and comparison stop working. |
 | `app/models/` | Holds the three local models and their weights. | Image selection still works, but the first comparison cannot load the required models. |
@@ -30,17 +30,18 @@ Face Match Tool is a desktop app that lets you select and preview two photos sid
 | `face-match-tool.zip` | Packages the source and local model assets for sharing. | The checkout still runs and the shareable archive is gone. |
 | `WALKTHROUGH.md` | Explains the project for an interview. | The app still runs and the interview notes are gone. |
 
-## 3. From Choose image to Match
+## 3. From Choose image to a result
 
 1. **`main.js`, `app.whenReady().then(...)` and `serveFile()`.** At startup, the main process starts the HTTP server and opens the window. `serveFile()` sends the HTML, renderer module, and Human bundle to the window. The model files are fetched later.
-2. **`app/renderer.js`, the Choose button's click handler.** The handler calls `setBusy(true)` to block overlapping actions, then awaits `window.api.pickImage()`.
+2. **`app/renderer.js`, the Choose button's click handler and `selectImage()`.** The handler calls `selectImage()`, which disables the controls while waiting for a file. On desktop it uses `window.api.pickImage()`. In a browser, `pickBrowserImage()` uses a hidden file input. Dropping an image on a card uses `readImageFile()` and the same selection flow.
 3. **`preload.js`, `pickImage()`.** The bridge calls `ipcRenderer.invoke('pick-image')`. IPC is Electron's way for the page and main process to exchange messages.
 4. **`main.js`, the `ipcMain.handle('pick-image', ...)` callback.** It calls `dialog.showOpenDialog()` for one file. On selection, it uses `readFile()` to read the bytes and returns the filename and a base64 data URL. Canceling returns `null`.
-5. **`app/renderer.js`, back in the Choose button's click handler.** The handler keeps the selection in `selectedImages`, displays the preview and filename, and clears any old result. `setBusy(false)` enables **Compare** once both slots have an image. A canceled picker leaves the existing selections and result in place.
-6. **`app/renderer.js`, the Compare button's click handler.** It disables the controls and, on the first comparison, displays **Loading face models...** and awaits `human.load()`. If loading succeeds, the handler records that the same Human instance can be reused.
-7. **`app/renderer.js`, `loadDetectionImage()`.** The handler displays **Detecting faces...** and calls this helper for each photo. It awaits `image.decode()` and uses a canvas to shrink images over 1600 pixels on their longest side while preserving their proportions.
-8. **`app/renderer.js`, `human.detect()` in the Compare handler.** The handler runs detection for each prepared image in sequence. It takes the first returned face from each image. If a face is missing, it names the affected slot or slots and stops.
-9. **`app/renderer.js`, `human.match.similarity()` in the Compare handler.** The handler passes the two embeddings to Human, logs the score, and writes **Match** if it is at least `0.5`. It writes **No Match** below that cutoff and shows the score to two decimal places. The handler's `finally` block clears the progress status and restores the controls.
+5. **`app/renderer.js`, `selectImage()` and `setSlotImage()`.** The new image goes into its slot. The app displays the preview and filename, clears that slot's face boxes, and clears the old result. Canceling the picker leaves the existing selections and result in place. **Compare** becomes available once both slots have an image and the controls are idle.
+6. **`app/renderer.js`, the Compare click handler and the keyboard handler.** Click **Compare**, or press **Enter** when Compare is enabled and focus is outside a face box or the **How it works** summary. The app shows **Comparing...**, disables the controls, and awaits `human.load()` the first time it needs the models.
+7. **`app/renderer.js`, `loadDetectionImage()`.** The handler displays **Detecting faces...**. For each slot that still needs detection, the helper decodes the image and uses a canvas to shrink it if its longest side exceeds 1600 pixels. Replacing one image keeps the other slot's detections and face choice.
+8. **`app/renderer.js`, `human.detect()`, `showFaces()`, and `updateFaceSelection()`.** The handler detects all faces in each photo the first time that photo is compared. It draws a box around every detection, shows the face count above the preview, and selects the face with the highest detection confidence. Clicking another box changes the selection and immediately recomputes the result if both photos have detected faces.
+9. **`app/renderer.js`, `showComparison()`.** If a photo has no detected face, it names the affected slot or slots. Otherwise, it calls `human.match.similarity()` on the two selected faces. It displays **Match** at `0.55` or above, **No Match** at `0.45` or below, and **Uncertain - too close to call** in between. The score appears to two decimal places above a similarity bar. The Compare handler's `finally` block clears the progress status and restores the controls.
+10. **`app/renderer.js`, the keyboard handler, and `app/index.html`, the `<details>` panel.** Press **Escape** to clear both images, face boxes, and the result. The **How it works** panel at the bottom starts closed and explains the score and cutoffs when expanded.
 
 ## 4. Technical decisions and why
 
@@ -51,7 +52,7 @@ Face Match Tool is a desktop app that lets you select and preview two photos sid
 - **Six model files.** BlazeFace locates faces, FaceMesh estimates facial landmarks, and FaceRes produces the embedding, a numeric description of the face. Each model needs a JSON definition and a binary weights file. The Human configuration disables unrelated features so the app needs only those three pairs.
 - **First-comparison loading.** Lazy loading lets the window and file pickers become available without waiting for model initialization. The first comparison pays that cost and shows a loading message. Later comparisons reuse the loaded models.
 - **One Human instance with WebGL.** The renderer can use GPU acceleration when available and can reuse the same loaded models. Frame caching is disabled because the inputs are separate still photos and each one needs its own detection.
-- **A fixed threshold of `0.5`.** The project brief specified this cutoff, and the installed Human source describes about `0.5` as a match boundary with its normalized similarity scoring. The app applies `>= 0.5` to the score before formatting it. The cutoff was used as a project rule without calibration on a labeled dataset, and the score measures similarity rather than the probability that two photos show the same person.
+- **Two cutoffs around the original `0.5`.** The brief specified `0.5`. In the sample comparisons, the same photo scored `1.00`, two photos of the same person scored `0.62`, a photo of the same person in sunglasses scored `0.47`, and a six-year-old photo of that person scored `0.43–0.48`. Those measurements informed an uncertainty band around `0.5`. The app shows **Match** at `0.55` or above, **No Match** at `0.45` or below, and **Uncertain** strictly between them.
 - **Resizing and control state.** A canvas caps the detector input at 1600 pixels on the longest side to reduce work on large phone photos. The preview still uses the selected photo. The renderer disables actions during a file pick or comparison to avoid duplicate work or changes to inputs mid-comparison.
 
 ## 5. What is most likely to break
@@ -64,7 +65,7 @@ Face Match Tool is a desktop app that lets you select and preview two photos sid
 | Corrupt image or a text file renamed to an image extension | The picker can accept the extension, but comparison displays **Could not compare these images: the file is not a readable image** after the browser fails to decode it. |
 | Missing model assets or an unavailable WebGL backend | The first **Compare** is where the problem surfaces. Look for an error after **Loading face models...**, and check the console and model requests for the cause. |
 | Very small, side-on, or obscured face | The app may say **No face detected** and name the slot even when a person is visible in the photo. |
-| Group photo or a score close to the cutoff | The app can give an unexpected decision. It compares only the first detection from each photo, and a small score difference around `0.5` can flip the decision. |
+| A score in the uncertainty band | A score strictly between `0.45` and `0.55` shows **Uncertain - too close to call**. Sunglasses or the age of a photo can lower the score even for the same person. |
 
 ## 6. Five questions a reviewer might ask
 
@@ -78,11 +79,11 @@ The renderer calls a small preload API that sends an IPC request to the main pro
 
 **3. What exactly is the app comparing?**
 
-BlazeFace finds the face, FaceMesh estimates landmarks, and FaceRes generates a numeric embedding for that face. Human compares the two embeddings and returns a similarity score from zero to one.
+The app detects the faces in each photo and lets me confirm which two to compare by clicking their boxes. It compares the numeric fingerprints for those two faces and returns a similarity score from zero to one.
 
-**4. Why is the threshold 0.5, and how would you validate it?**
+**4. Why are there two thresholds, and how would you validate them?**
 
-The brief specified 0.5, which is consistent with the match boundary described in Human's source. To validate it for a particular use, I would measure false matches and missed matches on labeled photo pairs and choose a cutoff based on those results.
+The brief started at `0.5`, and the same-person scores of `0.47` with sunglasses and `0.43–0.48` with an older photo informed the `0.45` and `0.55` cutoffs with **Uncertain** in between. I'd validate both cutoffs on labeled same-person and different-person photo pairs and measure false matches, missed matches, and how often the app returns **Uncertain**.
 
 **5. How do you keep the app responsive and handle bad inputs?**
 

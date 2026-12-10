@@ -36,7 +36,7 @@ The same app also runs in a browser with no install when the `app/` folder is se
 
 ## Known limitations
 
-- Each result compares the two selected faces. Group photos can have several selectable faces per image.
+- Sunglasses or other obstructions can lower the similarity score for photos of the same person into the **Uncertain** band.
 - Very small or side-on faces may be missed.
 - A comparison can take a few seconds without GPU acceleration. Large images are resized for detection to at most 1600 pixels on their longest side.
 
@@ -46,5 +46,6 @@ The same app also runs in a browser with no install when the `app/` folder is se
 | --- | --- |
 | Face Match Tool | 1.0.0 |
 | Electron | 45.6.2 |
+| `@vladmandic/human` | 3.3.6 |
 | Node.js used for local verification | 26.12.1 |
 | npm used for local verification | 11.20.0 |
