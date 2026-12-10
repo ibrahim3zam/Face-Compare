@@ -2,19 +2,24 @@
 
 Face Match Tool is a desktop app that compares faces in two photos and displays **Match**, **No Match**, or **Uncertain** with a similarity score. Image processing runs locally.
 
-## Requirements
+## Run the packaged app
 
-- Node.js 22 or newer
-- npm
+Extract `Face-Match-Tool-win32-x64.zip` and double-click **Face Match Tool.exe** in the extracted folder. The ZIP includes the Node.js runtime and model weights. The app runs directly from the folder and works fully offline.
 
-## Run the app
+Windows may show a SmartScreen warning because the app is unsigned. Click **More info**, then **Run anyway**.
 
-Extract the ZIP and run these commands from a terminal in the extracted folder.
+## Run from source
+
+Running from source requires Node.js 22 or newer and the model file `models/w600k_r50.onnx`. The model file is not included in this repository. See [Model licence](#model-licence).
+
+Run these commands from the project folder.
 
 ```sh
 npm install
 npm start
 ```
+
+## Using the app
 
 Choose or drop a JPG, JPEG, PNG, WebP, or BMP image into each slot, then click **Compare** or press **Enter**. Use **Esc** to clear both images and the result.
 The `app/` folder can be served in a browser for image previews. Comparison runs in the Electron app.

@@ -1,4 +1,4 @@
-# Face Match Tool interview walkthrough
+# Face Match Tool walkthrough
 
 ## 1. What the app does
 
@@ -65,25 +65,3 @@ Face Match Tool is a desktop app that lets you select and preview two photos sid
 | Missing model assets or an unavailable WebGL backend | The first **Compare** is where the problem surfaces. Look for an error after **Loading face models...**, and check the console and model requests for the cause. |
 | Very small, side-on, or obscured face | The app may say **No face detected** and name the slot even when a person is visible in the photo. |
 | A score in the uncertainty band | A score strictly between `0.35` and `0.45` shows **Uncertain - too close to call**. Sunglasses or the age of a photo can lower the score even for the same person. |
-
-## 6. Five questions a reviewer might ask
-
-**1. Why did you choose Electron and a local HTTP server?**
-
-Electron gave me a desktop window and a native file picker while letting me write the UI in plain JavaScript. I serve the browser module and models from loopback HTTP so they load from a regular origin with the right content types.
-
-**2. What happens when you click Choose image?**
-
-The renderer calls a small preload API that sends an IPC request to the main process. The main process opens the dialog, reads the chosen file, and sends back the filename and image bytes so the renderer can preview it.
-
-**3. What exactly is the app comparing?**
-
-The app detects the faces in each photo and lets me confirm which two to compare by clicking their boxes. It compares the normalized fingerprints for those two faces and returns a cosine similarity from minus one to one.
-
-**4. Why are there two thresholds, and how would you validate them?**
-
-The app uses provisional cutoffs of `0.35` and `0.45`, with **Uncertain** in between. I'd validate both cutoffs on labeled same-person and different-person photo pairs and measure false matches, missed matches, and how often the app returns **Uncertain**.
-
-**5. How do you keep the app responsive and handle bad inputs?**
-
-I defer model loading until the first comparison, resize large inputs before detection, and disable the controls while work is in progress. The app reports unreadable files and names any slot without a detected face, then restores the controls so the user can try again.
