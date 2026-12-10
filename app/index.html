@@ -2,84 +2,389 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Face Match Tool</title>
   <link rel="icon" href="data:,">
   <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
     body {
-      margin: 32px;
-      font: 16px system-ui, sans-serif;
-      color: #17202a;
-      background: #f7f8fa;
+      min-height: 100vh;
+      margin: 0;
+      font: 16px/1.5 system-ui, sans-serif;
+      color: #0f172a;
+      background:
+        radial-gradient(ellipse at top right, rgba(15, 118, 110, .12), transparent 55%),
+        radial-gradient(ellipse at bottom left, rgba(59, 130, 246, .10), transparent 55%),
+        #f1f4f6;
+    }
+    .landmark-mesh {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      width: 100%;
+      height: 100%;
+      opacity: .14;
+      pointer-events: none;
+    }
+    .shell {
+      position: relative;
+      z-index: 1;
+      max-width: 980px;
+      margin-inline: auto;
+      padding: 46px 40px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      color: #0f172a;
+      font-size: 32px;
+      font-weight: 700;
+      line-height: 1.2;
+      letter-spacing: -0.5px;
+    }
+    .app-header p {
+      margin: 0 0 30px;
+      color: #64748b;
+      font-size: 15px;
     }
     .cards {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 20px;
-      margin-bottom: 20px;
+      gap: 22px;
     }
     .card {
-      padding: 16px;
-      border: 1px solid #d7dce2;
-      border-radius: 8px;
-      background: white;
+      min-width: 0;
+      padding: 20px;
+      border: 1px solid #dfe5ea;
+      border-radius: 14px;
+      background: #fff;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, .05);
+      transition: transform 160ms ease, box-shadow 160ms ease;
     }
-    h2 {
-      margin: 0 0 12px;
-      font-size: 18px;
+    .card:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 20px rgba(15, 23, 42, .10);
+    }
+    .card.is-drop-target {
+      outline: 2px dashed #0f766e;
+      outline-offset: -2px;
+      background: #f0fdfa;
+    }
+    .card-heading {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 4px 12px;
+      margin: 0 0 13px;
+    }
+    .card h2 {
+      margin: 0;
+      color: #475569;
+      font-size: 12px;
+      font-weight: 650;
+      letter-spacing: .1em;
+      text-transform: uppercase;
+    }
+    .face-count,
+    .keyboard-hint {
+      color: #64748b;
+      font-size: 12.5px;
     }
     .preview {
+      position: relative;
+      container-type: size;
       display: grid;
-      height: 280px;
+      height: 300px;
       grid-template: minmax(0, 1fr) / minmax(0, 1fr);
       place-items: center;
       overflow: hidden;
-      background: #eef1f4;
+      border: 1px solid #e4eaef;
+      border-radius: 10px;
+      background: #eef2f5;
+    }
+    .preview span {
+      padding-inline: 12px;
+      color: #b8c4cf;
+      font-size: 14px;
+      font-weight: 500;
+      text-align: center;
     }
     .preview img {
       width: 100%;
       height: 100%;
       object-fit: contain;
     }
+    .face-boxes {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: min(100cqw, calc(100cqh * var(--image-ratio, 1)));
+      aspect-ratio: var(--image-ratio, 1);
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+    }
+    .face-box {
+      position: absolute;
+      padding: 0;
+      border: 1px solid #64748b;
+      border-radius: 2px;
+      background: transparent;
+      pointer-events: auto;
+    }
+    .face-box[aria-pressed="true"] {
+      z-index: 1;
+      border: 2px solid #0f766e;
+    }
+    .face-box:focus-visible {
+      z-index: 2;
+    }
     .filename {
       min-height: 1.5em;
-      margin: 8px 0;
-      overflow-wrap: anywhere;
+      margin: 8px 0 10px;
+      overflow: hidden;
+      color: #94a3b8;
+      font: 12.5px/1.5 ui-monospace, monospace;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     button {
-      padding: 6px 12px;
       font: inherit;
+      cursor: pointer;
+      transition: background-color 140ms ease, transform 140ms ease, box-shadow 140ms ease;
+    }
+    button:focus-visible {
+      outline: 3px solid #0f766e;
+      outline-offset: 3px;
+    }
+    button:disabled {
+      cursor: not-allowed;
+    }
+    .choose {
+      padding: 9px 16px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      color: #334155;
+      background: #fff;
+      font-size: 14px;
+    }
+    .choose:enabled:hover {
+      border-color: #94a3b8;
+      background: #f1f5f9;
+      box-shadow: 0 3px 8px rgba(15, 23, 42, .09);
+    }
+    .choose:disabled {
+      opacity: .55;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 24px;
+      margin-top: 28px;
+    }
+    #compare {
+      flex: 0 0 auto;
+      padding: 13px 32px;
+      border: 0;
+      border-radius: 8px;
+      color: #fff;
+      background: #0f766e;
+      box-shadow: 0 6px 16px -8px rgba(15, 118, 110, .8);
+      font-size: 15px;
+      font-weight: 600;
+    }
+    #compare:enabled:hover {
+      background: #115e59;
+      box-shadow: 0 7px 18px -7px rgba(15, 118, 110, .85);
+    }
+    #compare:disabled {
+      color: #64748b;
+      background: #dce5e8;
+      box-shadow: none;
+    }
+    .choose:enabled:active,
+    #compare:enabled:active {
+      transform: translateY(1px);
+      box-shadow: 0 1px 3px rgba(15, 23, 42, .14);
+    }
+    .preview[aria-busy="true"]::after,
+    #compare[aria-busy="true"]::before {
+      content: "";
+      box-sizing: border-box;
+      width: 1em;
+      height: 1em;
+      border: 2px solid currentColor;
+      border-right-color: transparent;
+      border-radius: 50%;
+      animation: spin 750ms linear infinite;
+    }
+    .preview[aria-busy="true"]::after {
+      position: absolute;
+      z-index: 3;
+      top: 12px;
+      right: 12px;
+      color: #0f766e;
+      box-shadow: 0 0 0 4px rgba(238, 242, 245, .9);
+      background: rgba(238, 242, 245, .9);
+      pointer-events: none;
+    }
+    #compare[aria-busy="true"]::before {
+      display: inline-block;
+      margin-right: .5em;
+      vertical-align: -.15em;
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .card, button {
+        transition: none;
+      }
+      .card:hover,
+      .choose:enabled:active,
+      #compare:enabled:active {
+        transform: none;
+      }
+      .preview[aria-busy="true"]::after,
+      #compare[aria-busy="true"]::before {
+        animation: none;
+      }
+    }
+    #status,
+    #result {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    #status {
+      color: #64748b;
+      font-size: 14px;
+    }
+    #result:empty,
+    #status:not(:has(> :not(:empty))) {
+      position: absolute;
+    }
+    .badge {
+      display: inline-block;
+      padding: 7px 15px;
+      border-radius: 8px;
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .badge.match {
+      color: #0f766e;
+      background: #ccfbf1;
+    }
+    .badge.no-match {
+      color: #a23b3b;
+      background: #fee2e2;
+    }
+    .badge.uncertain {
+      color: #92400e;
+      background: #fef3c7;
+    }
+    .badge + div {
+      margin-top: 4px;
+      color: #94a3b8;
+      font-size: 12.5px;
+    }
+    .similarity-bar {
+      display: block;
+      width: min(100%, 220px);
+      height: 6px;
+      margin-top: 5px;
+      accent-color: #0f766e;
+    }
+    .how-it-works {
+      margin-top: 24px;
+      padding-top: 14px;
+      border-top: 1px solid #dfe5ea;
+      color: #475569;
+      font-size: 14px;
+    }
+    .how-it-works summary {
+      width: fit-content;
+      color: #0f172a;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .how-it-works p {
+      margin: 6px 0 0;
+    }
+    @media (max-width: 640px) {
+      .shell {
+        padding: 28px 20px;
+      }
+      .cards {
+        grid-template-columns: minmax(0, 1fr);
+      }
     }
   </style>
 </head>
 <body>
-  <main>
+  <svg class="landmark-mesh" viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice"
+    aria-hidden="true" focusable="false">
+    <defs>
+      <pattern id="landmark-grid" width="30" height="30" patternUnits="userSpaceOnUse">
+        <path d="M0 15H30M15 0V30" fill="none" stroke="#0f766e" stroke-width="0.7"/>
+        <circle cx="15" cy="15" r="2.2" fill="#0f766e"/>
+      </pattern>
+      <clipPath id="landmark-ellipse">
+        <ellipse cx="945" cy="392" rx="218" ry="365"/>
+      </clipPath>
+    </defs>
+    <rect width="1200" height="800" fill="url(#landmark-grid)" clip-path="url(#landmark-ellipse)"/>
+  </svg>
+  <main class="shell">
+    <header class="app-header">
+      <h1>Face Match Tool</h1>
+      <p>Compare two photos on your device. Nothing is uploaded.</p>
+    </header>
     <div class="cards">
       <section class="card" aria-labelledby="face-1">
-        <h2 id="face-1">Face 1</h2>
+        <div class="card-heading">
+          <h2 id="face-1">Face 1</h2>
+          <div class="face-count" role="status"></div>
+        </div>
         <div class="preview">
           <span>No image selected</span>
           <img alt="Face 1 preview" hidden>
+          <div class="face-boxes" role="group" aria-label="Detected faces in Face 1"></div>
         </div>
         <p class="filename"></p>
         <button type="button" class="choose">Choose image</button>
       </section>
       <section class="card" aria-labelledby="face-2">
-        <h2 id="face-2">Face 2</h2>
+        <div class="card-heading">
+          <h2 id="face-2">Face 2</h2>
+          <div class="face-count" role="status"></div>
+        </div>
         <div class="preview">
           <span>No image selected</span>
           <img alt="Face 2 preview" hidden>
+          <div class="face-boxes" role="group" aria-label="Detected faces in Face 2"></div>
         </div>
         <p class="filename"></p>
         <button type="button" class="choose">Choose image</button>
       </section>
     </div>
     <input id="image-picker" type="file" accept="image/*" hidden>
-    <button type="button" id="compare" disabled>Compare</button>
-    <div id="status" role="status">
-      <div id="model-status"></div>
-      <div id="selection-status"></div>
+    <div class="actions">
+      <button type="button" id="compare" disabled>Compare</button>
+      <div class="keyboard-hint">Enter to compare - Esc to clear</div>
+      <div id="result" aria-live="polite"></div>
+      <div id="status" role="status">
+        <div id="model-status"></div>
+        <div id="selection-status"></div>
+      </div>
     </div>
-    <div id="result" aria-live="polite"></div>
+    <details class="how-it-works">
+      <summary>How it works</summary>
+      <p>Each photo is scanned for a face and reduced to a 1,024-number fingerprint.</p>
+      <p>The two fingerprints are compared, and the score is how close they are. 1.0 is the highest possible similarity.</p>
+      <p>At or below 0.45 is No Match, at or above 0.55 is Match, and in between is too close to call.</p>
+    </details>
   </main>
   <script type="module" src="./renderer.js"></script>
 </body>

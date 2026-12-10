@@ -1,6 +1,6 @@
 # Face Match Tool
 
-Face Match Tool is a desktop app that compares two photos and displays **Match** or **No Match** with a similarity score. Image processing runs locally.
+Face Match Tool is a desktop app that compares faces in two photos and displays **Match**, **No Match**, or **Uncertain** with a similarity score. Image processing runs locally.
 
 ## Requirements
 
@@ -16,16 +16,16 @@ npm install
 npm start
 ```
 
-Choose a JPG, JPEG, PNG, WebP, or BMP image for each slot, then click **Compare**.
+Choose or drop a JPG, JPEG, PNG, WebP, or BMP image into each slot, then click **Compare** or press **Enter**. Use **Esc** to clear both images and the result.
 The same app also runs in a browser with no install when the `app/` folder is served by a static web server.
 
 ## How it works
 
 - The Electron renderer shows both previews, runs the comparison, and displays the result.
-- A single `@vladmandic/human` 3.3.6 instance loads the local models on the first comparison and reuses them afterward.
-- BlazeFace detects faces, FaceMesh locates facial landmarks, and FaceRes generates the face embeddings.
-- Human compares the two embeddings and returns a similarity score from 0 to 1.
-- The threshold is 0.5. Scores of 0.5 or higher display **Match**, and lower scores display **No Match**.
+- Face detection loads on the first comparison and reuses its files on later comparisons.
+- The app draws a box around every detected face and starts with the highest-confidence one in each photo. Click another box to compare that face.
+- The two selected faces are represented as numeric fingerprints and compared on a similarity scale from 0 to 1.
+- Scores at or above 0.55 display **Match**. Scores at or below 0.45 display **No Match**. Scores in between display **Uncertain**.
 
 ## Error handling
 
@@ -36,7 +36,7 @@ The same app also runs in a browser with no install when the `app/` folder is se
 
 ## Known limitations
 
-- The app compares one face per photo. If several faces are detected, it uses the first detected face.
+- Each result compares the two selected faces. Group photos can have several selectable faces per image.
 - Very small or side-on faces may be missed.
 - A comparison can take a few seconds without GPU acceleration. Large images are resized for detection to at most 1600 pixels on their longest side.
 
@@ -46,6 +46,5 @@ The same app also runs in a browser with no install when the `app/` folder is se
 | --- | --- |
 | Face Match Tool | 1.0.0 |
 | Electron | 45.6.2 |
-| `@vladmandic/human` | 3.3.6 |
 | Node.js used for local verification | 26.12.1 |
 | npm used for local verification | 11.20.0 |

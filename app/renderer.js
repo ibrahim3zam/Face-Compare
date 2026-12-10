@@ -1,7 +1,9 @@
 import { Human } from './vendor/human.esm.js';
 
-const THRESHOLD = 0.5;
+const MATCH_THRESHOLD = 0.55;
+const NO_MATCH_THRESHOLD = 0.45;
 const MAX_DETECTION_SIDE = 1600;
+const MAX_FACE_CANDIDATES = 896;
 
 const human = new Human({
   backend: 'webgl',
@@ -10,7 +12,7 @@ const human = new Human({
   filter: { enabled: false },
   face: {
     enabled: true,
-    detector: { enabled: true },
+    detector: { enabled: true, maxDetected: MAX_FACE_CANDIDATES },
     mesh: { enabled: true },
     description: { enabled: true },
     emotion: { enabled: false },
@@ -29,14 +31,41 @@ const status = document.querySelector('#model-status');
 const selectionStatus = document.querySelector('#selection-status');
 const compare = document.querySelector('#compare');
 const result = document.querySelector('#result');
-const chooseButtons = document.querySelectorAll('.choose');
 const imagePicker = document.querySelector('#image-picker');
-const selectedImages = [null, null];
+const slots = [...document.querySelectorAll('.card')].map((card) => ({
+  card,
+  button: card.querySelector('.choose'),
+  previewBox: card.querySelector('.preview'),
+  preview: card.querySelector('.preview img'),
+  placeholder: card.querySelector('.preview span'),
+  filename: card.querySelector('.filename'),
+  faceCount: card.querySelector('.face-count'),
+  faceBoxes: card.querySelector('.face-boxes'),
+  image: null,
+  faces: null,
+  selectedFace: 0,
+}));
 let modelsLoaded = false;
+let busy = false;
+let resetVersion = 0;
 
-function setBusy(busy) {
-  chooseButtons.forEach((button) => { button.disabled = busy; });
-  compare.disabled = busy || !selectedImages.every(Boolean);
+function setBusy(value) {
+  busy = value;
+  for (const { button, faceBoxes } of slots) {
+    button.disabled = busy;
+    for (const faceBox of faceBoxes.children) faceBox.disabled = busy;
+  }
+  compare.disabled = busy || !slots.every(({ image }) => image);
+}
+
+function readImageFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({ name: file.name, dataUrl: reader.result });
+    reader.onerror = () => reject(reader.error);
+    reader.onabort = () => reject(new Error('Image reading was canceled.'));
+    reader.readAsDataURL(file);
+  });
 }
 
 function pickBrowserImage() {
@@ -57,45 +86,115 @@ function pickBrowserImage() {
         return;
       }
 
-      const reader = new FileReader();
-      reader.addEventListener('load', () => {
-        resolve({ name: file.name, dataUrl: reader.result });
-      }, { once: true });
-      reader.addEventListener('error', () => reject(reader.error), { once: true });
-      reader.addEventListener('abort', () => reject(new Error('Image reading was canceled.')), { once: true });
-      reader.readAsDataURL(file);
+      resolve(readImageFile(file));
     }, { signal: listeners.signal });
 
     imagePicker.click();
   });
 }
 
-document.querySelectorAll('.card').forEach((card, index) => {
-  const button = card.querySelector('.choose');
-  const preview = card.querySelector('img');
-  const placeholder = card.querySelector('.preview span');
-  const filename = card.querySelector('.filename');
+for (const type of ['dragover', 'drop']) {
+  document.addEventListener(type, (event) => {
+    if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+  });
+}
 
-  button.addEventListener('click', async () => {
+function setSlotImage(slot, image) {
+  slot.image = image;
+  slot.faces = null;
+  slot.selectedFace = 0;
+  slot.faceBoxes.replaceChildren();
+  slot.faceCount.textContent = '';
+  if (image) slot.preview.src = image.dataUrl;
+  else slot.preview.removeAttribute('src');
+  slot.preview.hidden = !image;
+  slot.placeholder.hidden = Boolean(image);
+  slot.filename.textContent = image?.name ?? '';
+}
+
+function updateFaceSelection(slot) {
+  [...slot.faceBoxes.children].forEach((box, index) => {
+    box.setAttribute('aria-pressed', String(index === slot.selectedFace));
+  });
+}
+
+function showFaces(slot, faces) {
+  slot.faces = faces.sort((first, second) => second.boxScore - first.boxScore);
+  slot.selectedFace = 0;
+  slot.faceCount.textContent = faces.length > 1 ? `${faces.length} faces - click to choose` : faces.length === 1 ? '1 face' : '0 faces';
+  slot.faceBoxes.replaceChildren();
+
+  faces.forEach(({ boxRaw: [x, y, width, height] }, index) => {
+    const left = Math.max(0, x);
+    const top = Math.max(0, y);
+    const right = Math.min(1, x + width);
+    const bottom = Math.min(1, y + height);
+    const box = document.createElement('button');
+    box.type = 'button';
+    box.className = 'face-box';
+    box.disabled = busy;
+    box.setAttribute('aria-label', `Select detected face ${index + 1}`);
+    box.style.left = `${left * 100}%`;
+    box.style.top = `${top * 100}%`;
+    box.style.width = `${Math.max(0, right - left) * 100}%`;
+    box.style.height = `${Math.max(0, bottom - top) * 100}%`;
+    box.addEventListener('click', () => {
+      slot.selectedFace = index;
+      updateFaceSelection(slot);
+      if (slots.every(({ faces }) => faces?.length)) showComparison();
+    });
+    slot.faceBoxes.append(box);
+  });
+  updateFaceSelection(slot);
+}
+
+slots.forEach((slot) => {
+  const { card, button, previewBox, preview, faceBoxes } = slot;
+
+  async function selectImage(pickImage) {
+    if (button.disabled) return;
+
+    const version = resetVersion;
     setBusy(true);
+    previewBox.setAttribute('aria-busy', 'true');
     try {
-      const image = window.api === undefined
-        ? await pickBrowserImage()
-        : await window.api.pickImage();
-      if (!image) return;
+      const image = await pickImage();
+      if (!image || version !== resetVersion) return;
 
       selectionStatus.textContent = '';
-      selectedImages[index] = image;
-      preview.src = image.dataUrl;
-      preview.hidden = false;
-      placeholder.hidden = true;
-      filename.textContent = image.name;
+      setSlotImage(slot, image);
       result.replaceChildren();
+      await preview.decode().catch(() => {});
+      if (version === resetVersion && preview.naturalHeight) {
+        faceBoxes.style.setProperty('--image-ratio', preview.naturalWidth / preview.naturalHeight);
+      }
     } catch {
-      selectionStatus.textContent = 'Could not open the selected image.';
+      if (version === resetVersion) selectionStatus.textContent = 'Could not open the selected image.';
     } finally {
+      previewBox.removeAttribute('aria-busy');
       setBusy(false);
     }
+  }
+
+  button.addEventListener('click', () => {
+    selectImage(() => window.api === undefined ? pickBrowserImage() : window.api.pickImage());
+  });
+
+  card.addEventListener('dragover', (event) => {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = button.disabled ? 'none' : 'copy';
+    card.classList.toggle('is-drop-target', !button.disabled);
+  });
+  card.addEventListener('dragleave', (event) => {
+    if (!card.contains(event.relatedTarget)) card.classList.remove('is-drop-target');
+  });
+  card.addEventListener('drop', (event) => {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    card.classList.remove('is-drop-target');
+    const file = event.dataTransfer.files[0];
+    if (file?.type.startsWith('image/')) selectImage(() => readImageFile(file));
   });
 });
 
@@ -122,10 +221,58 @@ async function loadDetectionImage(dataUrl) {
   return canvas;
 }
 
+function showComparison() {
+  const missing = slots.flatMap(({ faces }, index) => faces?.length ? [] : [`Face ${index + 1}`]);
+  if (missing.length) {
+    result.textContent = `No face detected in ${missing.join(' and ')}`;
+    return;
+  }
+
+  const [first, second] = slots.map(({ faces, selectedFace }) => faces[selectedFace].embedding);
+  if (!first?.length || !second?.length) {
+    result.textContent = 'Could not compare these images: could not extract a fingerprint from both faces';
+    return;
+  }
+
+  const similarity = human.match.similarity(first, second);
+  if (!Number.isFinite(similarity)) {
+    result.textContent = 'Could not compare these images: could not calculate a similarity score';
+    return;
+  }
+
+  const decision = document.createElement('div');
+  if (similarity >= MATCH_THRESHOLD) {
+    decision.className = 'badge match';
+    decision.textContent = 'Match';
+  } else if (similarity <= NO_MATCH_THRESHOLD) {
+    decision.className = 'badge no-match';
+    decision.textContent = 'No Match';
+  } else {
+    decision.className = 'badge uncertain';
+    decision.textContent = 'Uncertain - too close to call';
+  }
+  const score = document.createElement('div');
+  score.textContent = `Similarity ${similarity.toFixed(2)}`;
+  const bar = document.createElement('progress');
+  bar.className = 'similarity-bar';
+  bar.max = 1;
+  bar.value = similarity;
+  bar.setAttribute('aria-label', 'Similarity');
+  result.replaceChildren(decision, score, bar);
+}
+
+function resetComparisonButton() {
+  compare.textContent = 'Compare';
+  compare.removeAttribute('aria-busy');
+}
+
 compare.addEventListener('click', async () => {
   if (compare.disabled) return;
 
+  const version = resetVersion;
   setBusy(true);
+  compare.textContent = 'Comparing...';
+  compare.setAttribute('aria-busy', 'true');
   selectionStatus.textContent = '';
   result.replaceChildren();
 
@@ -135,40 +282,47 @@ compare.addEventListener('click', async () => {
       await human.load();
       modelsLoaded = true;
     }
+    if (version !== resetVersion) return;
 
     status.textContent = 'Detecting faces...';
-    const [image1, image2] = await Promise.all(
-      selectedImages.map(({ dataUrl }) => loadDetectionImage(dataUrl)),
-    );
-    const { face: [face1] } = await human.detect(image1);
-    const { face: [face2] } = await human.detect(image2);
-
-    if (!face1 || !face2) {
-      const missing = [];
-      if (!face1) missing.push('Face 1');
-      if (!face2) missing.push('Face 2');
-      result.textContent = `No face detected in ${missing.join(' and ')}`;
-      return;
+    for (const slot of slots) {
+      if (slot.faces !== null) continue;
+      const image = await loadDetectionImage(slot.image.dataUrl);
+      if (version !== resetVersion) return;
+      const { face } = await human.detect(image);
+      if (version !== resetVersion) return;
+      showFaces(slot, face);
     }
-
-    if (!face1.embedding?.length || !face2.embedding?.length) {
-      throw new Error('could not extract an embedding from both faces');
-    }
-    const similarity = human.match.similarity(face1.embedding, face2.embedding);
-    console.log('Similarity:', similarity);
-    if (!Number.isFinite(similarity)) {
-      throw new Error('could not calculate a similarity score');
-    }
-
-    const decision = document.createElement('div');
-    decision.textContent = similarity >= THRESHOLD ? 'Match' : 'No Match';
-    const score = document.createElement('div');
-    score.textContent = `Similarity ${similarity.toFixed(2)} (threshold ${THRESHOLD})`;
-    result.replaceChildren(decision, score);
+    showComparison();
   } catch (error) {
-    result.textContent = `Could not compare these images: ${error.message || String(error)}`;
+    if (version === resetVersion) {
+      result.textContent = `Could not compare these images: ${error.message || String(error)}`;
+    }
   } finally {
     status.textContent = '';
+    resetComparisonButton();
     setBusy(false);
+  }
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.defaultPrevented) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    resetVersion++;
+    for (const slot of slots) {
+      setSlotImage(slot, null);
+      slot.previewBox.removeAttribute('aria-busy');
+      slot.card.classList.remove('is-drop-target');
+    }
+    status.textContent = '';
+    selectionStatus.textContent = '';
+    result.replaceChildren();
+    resetComparisonButton();
+    setBusy(busy);
+  } else if (event.key === 'Enter' && !event.repeat && !compare.disabled
+    && !document.activeElement?.matches('.face-box, summary')) {
+    event.preventDefault();
+    compare.click();
   }
 });
