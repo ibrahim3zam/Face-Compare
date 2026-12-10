@@ -2,7 +2,15 @@
   "name": "face-match-tool",
   "version": "1.0.0",
   "main": "main.js",
-  "scripts": { "start": "electron ." },
-  "devDependencies": { "electron": "45.6.2" },
-  "dependencies": { "@vladmandic/human": "3.3.6" }
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "45.6.2"
+  },
+  "dependencies": {
+    "@vladmandic/human": "3.3.6",
+    "onnxruntime-node": "1.20.1"
+  }
 }

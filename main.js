@@ -1,5 +1,5 @@
 const { app, BrowserWindow, dialog, ipcMain } = require('electron');
-const { readFile, realpath, stat } = require('node:fs/promises');
+const { readFile, realpath, stat, writeFile } = require('node:fs/promises');
 const http = require('node:http');
 const path = require('node:path');
 
@@ -72,10 +72,94 @@ async function serveFile(root, request, response) {
   }
 }
 
+function createScrfdSession(ort) {
+  const modelPath = path.join(__dirname, 'models', 'det_500m.onnx');
+  return ort.InferenceSession.create(modelPath, { executionProviders: ['cpu'] });
+}
+
+async function writePackagedOnnxStatus() {
+  let session;
+  let message = 'ok';
+  try {
+    session = await createScrfdSession(require('onnxruntime-node'));
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    message = detail.replace(/[\r\n]+/g, ' ');
+  }
+
+  try {
+    const statusPath = path.join(path.dirname(process.execPath), 'onnx-session-status.txt');
+    await writeFile(statusPath, `${message}\n`, 'utf8');
+  } finally {
+    await session?.release();
+  }
+}
+
+async function runOnnxSmokeTest() {
+  const ort = require('onnxruntime-node');
+  const session = await createScrfdSession(ort);
+
+  try {
+    const inputSize = 640;
+    const inputShape = [1, 3, inputSize, inputSize];
+    const input = new ort.Tensor('float32', new Float32Array(3 * inputSize * inputSize), inputShape);
+    const inputName = session.inputNames[0];
+    const outputs = await session.run({ [inputName]: input });
+    const report = {
+      electron: process.versions.electron,
+      packaged: app.isPackaged,
+      model: 'det_500m.onnx',
+      input: { name: inputName, shape: inputShape },
+      outputShapes: Object.fromEntries(Object.entries(outputs).map(([name, tensor]) => [name, tensor.dims])),
+    };
+    await new Promise((resolve, reject) => {
+      process.stdout.write(`SCRFD smoke test ${JSON.stringify(report)}\n`, (error) => {
+        if (error) reject(error);
+        else resolve();
+      });
+    });
+  } finally {
+    await session.release();
+  }
+}
+
 let server;
 let mainWindow;
+let arcFaceSession;
+
+async function createFaceEmbedding(event, pixels) {
+  if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+    throw new Error('Face comparison is available only in the app window.');
+  }
+
+  const size = 112;
+  if (!(pixels instanceof Float32Array) || pixels.length !== 3 * size * size || !pixels.every(Number.isFinite)) {
+    throw new Error('Expected a 112 × 112 RGB face tensor.');
+  }
+
+  const ort = require('onnxruntime-node');
+  arcFaceSession ??= ort.InferenceSession.create(path.join(__dirname, 'models', 'w600k_r50.onnx'), {
+    executionProviders: ['cpu'],
+  }).catch((error) => {
+    arcFaceSession = null;
+    throw new Error(`Could not load the face embedding model: ${error.message}`);
+  });
+  const session = await arcFaceSession;
+  const input = new ort.Tensor('float32', pixels, [1, 3, size, size]);
+  const outputs = await session.run({ [session.inputNames[0]]: input });
+  return Array.from(outputs[session.outputNames[0]].data);
+}
 
 app.whenReady().then(async () => {
+  if (process.argv.includes('--verify-onnx-runtime')) {
+    await runOnnxSmokeTest();
+    app.exit(0);
+    return;
+  }
+
+  if (app.isPackaged) await writePackagedOnnxStatus();
+
+  ipcMain.handle('create-face-embedding', createFaceEmbedding);
   ipcMain.handle('pick-image', async (event) => {
     const owner = BrowserWindow.fromWebContents(event.sender);
     const { canceled, filePaths } = await dialog.showOpenDialog(owner, {

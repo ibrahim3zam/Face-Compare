@@ -22,8 +22,7 @@ Face Match Tool is a desktop app that lets you select and preview two photos sid
 | `app/models/blazeface.bin` | Stores the BlazeFace weights used to locate faces. | The detector definition can be fetched, but its weights cannot be loaded. |
 | `app/models/facemesh.json` | Describes FaceMesh and points to its weights. | Model loading cannot read the facial landmark model's definition. |
 | `app/models/facemesh.bin` | Stores the FaceMesh weights used to locate landmarks. | The landmark model cannot load its weights. |
-| `app/models/faceres.json` | Describes FaceRes and points to its weights. | Model loading cannot read the face embedding model's definition. |
-| `app/models/faceres.bin` | Stores the FaceRes weights used to generate embeddings. | The embedding model cannot load its weights. |
+| `models/w600k_r50.onnx` | Contains the desktop embedding model and its weights. | Face detection can still find faces, but comparison reports that the embedding model could not load. |
 | `node_modules/` | Holds the installed npm dependencies, including the Electron launcher. | `npm start` cannot find the local Electron launcher until you run `npm install` again. |
 | `README.md` | Explains setup, behavior, versions, and limitations. | The app still runs and the setup guide is gone. |
 | `.gitignore` | Tells Git to ignore `node_modules/`. | The app still runs and installed dependencies can appear as untracked files. |
@@ -40,7 +39,7 @@ Face Match Tool is a desktop app that lets you select and preview two photos sid
 6. **`app/renderer.js`, the Compare click handler and the keyboard handler.** Click **Compare**, or press **Enter** when Compare is enabled and focus is outside a face box or the **How it works** summary. The app shows **Comparing...**, disables the controls, and awaits `human.load()` the first time it needs the models.
 7. **`app/renderer.js`, `loadDetectionImage()`.** The handler displays **Detecting faces...**. For each slot that still needs detection, the helper decodes the image and uses a canvas to shrink it if its longest side exceeds 1600 pixels. Replacing one image keeps the other slot's detections and face choice.
 8. **`app/renderer.js`, `human.detect()`, `showFaces()`, and `updateFaceSelection()`.** The handler detects all faces in each photo the first time that photo is compared. It draws a box around every detection, shows the face count above the preview, and selects the face with the highest detection confidence. Clicking another box changes the selection and immediately recomputes the result if both photos have detected faces.
-9. **`app/renderer.js`, `showComparison()`.** If a photo has no detected face, it names the affected slot or slots. Otherwise, it calls `human.match.similarity()` on the two selected faces. It displays **Match** at `0.55` or above, **No Match** at `0.45` or below, and **Uncertain - too close to call** in between. The score appears to two decimal places above a similarity bar. The Compare handler's `finally` block clears the progress status and restores the controls.
+9. **`app/renderer.js`, `showComparison()` and `selectedEmbedding()`.** If a photo has no detected face, the app names the affected slot. Otherwise, the renderer aligns a 112 × 112 crop using five landmark points and sends a float tensor through `preload.js`. The main process creates the embedding in a lazily loaded ONNX session. The renderer normalizes both embeddings, takes their dot product, and displays the verdict and score.
 10. **`app/renderer.js`, the keyboard handler, and `app/index.html`, the `<details>` panel.** Press **Escape** to clear both images, face boxes, and the result. The **How it works** panel at the bottom starts closed and explains the score and cutoffs when expanded.
 
 ## 4. Technical decisions and why
@@ -49,10 +48,10 @@ Face Match Tool is a desktop app that lets you select and preview two photos sid
 - **HTTP on `127.0.0.1`.** A loopback HTTP server gives the ES module and the model fetches a regular browser origin with explicit content types. Pages opened through `file://` can run into browser restrictions when modules fetch local files. Port `0` lets the OS pick a free port. `serveFile()` checks both the requested path and its resolved filesystem path to keep requests inside `app/`.
 - **Context isolation and a narrow preload API.** `contextIsolation: true` separates the page's JavaScript environment from preload, and `nodeIntegration: false` keeps Node APIs out of the page. The bridge exposes one operation, a user-driven picker. The main process reads the selected file, and the renderer receives only its basename and image bytes as a data URL.
 - **A vendored browser bundle.** `human.esm.js` is the ready-to-use browser build. A relative import works with the plain browser module loader, and the server only needs to serve `app/`. When updating Human, the vendored bundle and model files need to be updated together.
-- **Six model files.** BlazeFace locates faces, FaceMesh estimates facial landmarks, and FaceRes produces the embedding, a numeric description of the face. Each model needs a JSON definition and a binary weights file. The Human configuration disables unrelated features so the app needs only those three pairs.
+- **Separate detection and embedding.** The renderer uses BlazeFace and FaceMesh to locate faces and landmarks. The main process runs the embedding model with ONNX Runtime so the renderer can use the existing detection pipeline.
 - **First-comparison loading.** Lazy loading lets the window and file pickers become available without waiting for model initialization. The first comparison pays that cost and shows a loading message. Later comparisons reuse the loaded models.
 - **One Human instance with WebGL.** The renderer can use GPU acceleration when available and can reuse the same loaded models. Frame caching is disabled because the inputs are separate still photos and each one needs its own detection.
-- **Two cutoffs around the original `0.5`.** The brief specified `0.5`. In the sample comparisons, the same photo scored `1.00`, two photos of the same person scored `0.62`, a photo of the same person in sunglasses scored `0.47`, and a six-year-old photo of that person scored `0.43–0.48`. Those measurements informed an uncertainty band around `0.5`. The app shows **Match** at `0.55` or above, **No Match** at `0.45` or below, and **Uncertain** strictly between them.
+- **Provisional cosine cutoffs.** The app shows **Match** at `0.45` or above, **No Match** at `0.35` or below, and **Uncertain** strictly between them. Earlier FaceRes scores describe a different metric.
 - **Resizing and control state.** A canvas caps the detector input at 1600 pixels on the longest side to reduce work on large phone photos. The preview still uses the selected photo. The renderer disables actions during a file pick or comparison to avoid duplicate work or changes to inputs mid-comparison.
 
 ## 5. What is most likely to break
@@ -65,7 +64,7 @@ Face Match Tool is a desktop app that lets you select and preview two photos sid
 | Corrupt image or a text file renamed to an image extension | The picker can accept the extension, but comparison displays **Could not compare these images: the file is not a readable image** after the browser fails to decode it. |
 | Missing model assets or an unavailable WebGL backend | The first **Compare** is where the problem surfaces. Look for an error after **Loading face models...**, and check the console and model requests for the cause. |
 | Very small, side-on, or obscured face | The app may say **No face detected** and name the slot even when a person is visible in the photo. |
-| A score in the uncertainty band | A score strictly between `0.45` and `0.55` shows **Uncertain - too close to call**. Sunglasses or the age of a photo can lower the score even for the same person. |
+| A score in the uncertainty band | A score strictly between `0.35` and `0.45` shows **Uncertain - too close to call**. Sunglasses or the age of a photo can lower the score even for the same person. |
 
 ## 6. Five questions a reviewer might ask
 
@@ -79,11 +78,11 @@ The renderer calls a small preload API that sends an IPC request to the main pro
 
 **3. What exactly is the app comparing?**
 
-The app detects the faces in each photo and lets me confirm which two to compare by clicking their boxes. It compares the numeric fingerprints for those two faces and returns a similarity score from zero to one.
+The app detects the faces in each photo and lets me confirm which two to compare by clicking their boxes. It compares the normalized fingerprints for those two faces and returns a cosine similarity from minus one to one.
 
 **4. Why are there two thresholds, and how would you validate them?**
 
-The brief started at `0.5`, and the same-person scores of `0.47` with sunglasses and `0.43–0.48` with an older photo informed the `0.45` and `0.55` cutoffs with **Uncertain** in between. I'd validate both cutoffs on labeled same-person and different-person photo pairs and measure false matches, missed matches, and how often the app returns **Uncertain**.
+The app uses provisional cutoffs of `0.35` and `0.45`, with **Uncertain** in between. I'd validate both cutoffs on labeled same-person and different-person photo pairs and measure false matches, missed matches, and how often the app returns **Uncertain**.
 
 **5. How do you keep the app responsive and handle bad inputs?**
 

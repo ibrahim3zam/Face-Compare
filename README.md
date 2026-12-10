@@ -17,15 +17,19 @@ npm start
 ```
 
 Choose or drop a JPG, JPEG, PNG, WebP, or BMP image into each slot, then click **Compare** or press **Enter**. Use **Esc** to clear both images and the result.
-The same app also runs in a browser with no install when the `app/` folder is served by a static web server.
+The `app/` folder can be served in a browser for image previews. Comparison runs in the Electron app.
 
 ## How it works
 
-- The Electron renderer shows both previews, runs the comparison, and displays the result.
-- Face detection loads on the first comparison and reuses its files on later comparisons.
-- The app draws a box around every detected face and starts with the highest-confidence one in each photo. Click another box to compare that face.
-- The two selected faces are represented as numeric fingerprints and compared on a similarity scale from 0 to 1.
-- Scores at or above 0.55 display **Match**. Scores at or below 0.45 display **No Match**. Scores in between display **Uncertain**.
+- Human detects faces and their landmarks in the Electron renderer. The app selects the highest-confidence face in each photo by default. Click another face box to change the selection.
+- The renderer aligns each selected face to the five standard ArcFace reference points in a 112 × 112 crop.
+- `onnxruntime-node` runs the ArcFace model in the main process to produce a 512-number embedding for each face.
+- The renderer compares the two embeddings using cosine similarity.
+- Scores at or above 0.45 display **Match**. Scores at or below 0.35 display **No Match**. Scores in between display **Uncertain**.
+
+## Model licence
+
+This project uses the ArcFace face-recognition model w600k_r50.onnx from the InsightFace buffalo_l package. InsightFace's code is MIT-licensed, but its pretrained models are released for non-commercial research use only. Commercial use of these weights requires a licence from InsightFace (recognition-oss-pack@insightface.ai). The model files are not distributed in this repository.
 
 ## Error handling
 

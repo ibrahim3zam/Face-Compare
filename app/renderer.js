@@ -1,9 +1,18 @@
 import { Human } from './vendor/human.esm.js';
 
-const MATCH_THRESHOLD = 0.55;
-const NO_MATCH_THRESHOLD = 0.45;
+const MATCH_THRESHOLD = 0.45;
+const NO_MATCH_THRESHOLD = 0.35;
 const MAX_DETECTION_SIDE = 1600;
 const MAX_FACE_CANDIDATES = 896;
+const CROP_SIZE = 112;
+const ARC_FACE_REFERENCE = [
+  [38.2946, 51.6963],
+  [73.5318, 51.5014],
+  [56.0252, 71.7366],
+  [41.5493, 92.3655],
+  [70.7299, 92.2041],
+];
+const embeddings = new WeakMap();
 
 const human = new Human({
   backend: 'webgl',
@@ -14,7 +23,7 @@ const human = new Human({
     enabled: true,
     detector: { enabled: true, maxDetected: MAX_FACE_CANDIDATES },
     mesh: { enabled: true },
-    description: { enabled: true },
+    description: { enabled: false },
     emotion: { enabled: false },
     iris: { enabled: false },
     antispoof: { enabled: false },
@@ -141,7 +150,7 @@ function showFaces(slot, faces) {
     box.addEventListener('click', () => {
       slot.selectedFace = index;
       updateFaceSelection(slot);
-      if (slots.every(({ faces }) => faces?.length)) showComparison();
+      if (slots.every(({ faces }) => faces?.length)) compare.click();
     });
     slot.faceBoxes.append(box);
   });
@@ -221,24 +230,93 @@ async function loadDetectionImage(dataUrl) {
   return canvas;
 }
 
-function showComparison() {
+function arcFacePoints(mesh, image) {
+  if (mesh.length < 468) throw new Error('Could not locate the landmarks needed to align the selected face.');
+
+  const point = (index) => [
+    mesh[index][0] * image.naturalWidth,
+    mesh[index][1] * image.naturalHeight,
+  ];
+  const eyeCenter = (indices) => {
+    const points = indices.map(point);
+    return [0, 1].map((axis) => points.reduce((sum, coordinates) => sum + coordinates[axis], 0) / points.length);
+  };
+  return [
+    eyeCenter([33, 133, 159, 145]),
+    eyeCenter([362, 263, 386, 374]),
+    point(1),
+    point(61),
+    point(291),
+  ];
+}
+
+function similarityTransform(source, target) {
+  const center = (points, axis) => points.reduce((sum, point) => sum + point[axis], 0) / points.length;
+  const [sourceX, sourceY] = [center(source, 0), center(source, 1)];
+  const [targetX, targetY] = [center(target, 0), center(target, 1)];
+  let spread = 0;
+  let aligned = 0;
+  let rotated = 0;
+  for (let index = 0; index < source.length; index++) {
+    const x = source[index][0] - sourceX;
+    const y = source[index][1] - sourceY;
+    const u = target[index][0] - targetX;
+    const v = target[index][1] - targetY;
+    spread += x * x + y * y;
+    aligned += x * u + y * v;
+    rotated += x * v - y * u;
+  }
+  const a = aligned / spread;
+  const b = rotated / spread;
+  if (!Number.isFinite(a) || !Number.isFinite(b) || (a === 0 && b === 0)) {
+    throw new Error('Could not align the selected face.');
+  }
+  return [a, b, -b, a, targetX - a * sourceX + b * sourceY, targetY - b * sourceX - a * sourceY];
+}
+
+function alignedFaceTensor(face, image) {
+  const canvas = document.createElement('canvas');
+  canvas.width = CROP_SIZE;
+  canvas.height = CROP_SIZE;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Could not create the aligned face crop.');
+  context.setTransform(...similarityTransform(arcFacePoints(face.meshRaw, image), ARC_FACE_REFERENCE));
+  context.drawImage(image, 0, 0);
+  const rgba = context.getImageData(0, 0, CROP_SIZE, CROP_SIZE).data;
+  const plane = CROP_SIZE * CROP_SIZE;
+  const input = new Float32Array(plane * 3);
+  for (let pixel = 0; pixel < plane; pixel++) {
+    input[pixel] = (rgba[4 * pixel] - 127.5) / 128;
+    input[plane + pixel] = (rgba[4 * pixel + 1] - 127.5) / 128;
+    input[2 * plane + pixel] = (rgba[4 * pixel + 2] - 127.5) / 128;
+  }
+  return input;
+}
+
+async function selectedEmbedding(slot) {
+  const face = slot.faces[slot.selectedFace];
+  if (embeddings.has(face)) return embeddings.get(face);
+  const values = await window.api.createFaceEmbedding(alignedFaceTensor(face, slot.preview));
+  const length = Math.hypot(...values);
+  if (!Number.isFinite(length) || length === 0) throw new Error('Could not normalize the face embedding.');
+  const embedding = values.map((value) => value / length);
+  embeddings.set(face, embedding);
+  return embedding;
+}
+
+async function showComparison(version) {
   const missing = slots.flatMap(({ faces }, index) => faces?.length ? [] : [`Face ${index + 1}`]);
   if (missing.length) {
     result.textContent = `No face detected in ${missing.join(' and ')}`;
     return;
   }
 
-  const [first, second] = slots.map(({ faces, selectedFace }) => faces[selectedFace].embedding);
-  if (!first?.length || !second?.length) {
-    result.textContent = 'Could not compare these images: could not extract a fingerprint from both faces';
-    return;
-  }
-
-  const similarity = human.match.similarity(first, second);
-  if (!Number.isFinite(similarity)) {
-    result.textContent = 'Could not compare these images: could not calculate a similarity score';
-    return;
-  }
+  status.textContent = 'Comparing face embeddings...';
+  const first = await selectedEmbedding(slots[0]);
+  if (version !== resetVersion) return;
+  const second = await selectedEmbedding(slots[1]);
+  if (version !== resetVersion) return;
+  const similarity = Math.max(-1, Math.min(1, first.reduce((sum, value, index) => sum + value * second[index], 0)));
 
   const decision = document.createElement('div');
   if (similarity >= MATCH_THRESHOLD) {
@@ -252,12 +330,13 @@ function showComparison() {
     decision.textContent = 'Uncertain - too close to call';
   }
   const score = document.createElement('div');
-  score.textContent = `Similarity ${similarity.toFixed(2)} - FaceRes`;
+  score.textContent = `Similarity ${similarity.toFixed(2)} - ArcFace`;
   const bar = document.createElement('progress');
   bar.className = 'similarity-bar';
-  bar.max = 1;
-  bar.value = similarity;
+  bar.max = 2;
+  bar.value = similarity + 1;
   bar.setAttribute('aria-label', 'Similarity');
+  bar.setAttribute('aria-valuetext', similarity.toFixed(2));
   result.replaceChildren(decision, score, bar);
 }
 
@@ -277,6 +356,9 @@ compare.addEventListener('click', async () => {
   result.replaceChildren();
 
   try {
+    if (!window.api?.createFaceEmbedding) {
+      throw new Error('Open the desktop app to run the face comparison.');
+    }
     if (!modelsLoaded) {
       status.textContent = 'Loading face models...';
       await human.load();
@@ -293,7 +375,7 @@ compare.addEventListener('click', async () => {
       if (version !== resetVersion) return;
       showFaces(slot, face);
     }
-    showComparison();
+    await showComparison(version);
   } catch (error) {
     if (version === resetVersion) {
       result.textContent = `Could not compare these images: ${error.message || String(error)}`;
