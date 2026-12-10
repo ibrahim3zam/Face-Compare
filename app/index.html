@@ -379,9 +379,9 @@
     </div>
     <details class="how-it-works">
       <summary>How it works</summary>
-      <p>Each photo is scanned for a face and reduced to a 1,024-number fingerprint.</p>
-      <p>The two fingerprints are compared, and the score is how close they are. 1.0 is the highest possible similarity.</p>
-      <p>At or below 0.45 is No Match, at or above 0.55 is Match, and in between is too close to call.</p>
+      <p>Each photo is scanned for faces, and the chosen face is represented by a numeric fingerprint.</p>
+      <p>FaceRes scores range from 0 to 1. InsightFace uses cosine similarity from −1 to 1.</p>
+      <p>FaceRes uses 0.45 for No Match and 0.55 for Match. InsightFace uses provisional cutoffs of 0.40 and 0.50. Scores between the selected cutoffs are Uncertain.</p>
     </details>
   </main>
   <script type="module" src="./renderer.js"></script>

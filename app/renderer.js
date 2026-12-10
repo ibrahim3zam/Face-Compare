@@ -252,7 +252,7 @@ function showComparison() {
     decision.textContent = 'Uncertain - too close to call';
   }
   const score = document.createElement('div');
-  score.textContent = `Similarity ${similarity.toFixed(2)}`;
+  score.textContent = `Similarity ${similarity.toFixed(2)} - FaceRes`;
   const bar = document.createElement('progress');
   bar.className = 'similarity-bar';
   bar.max = 1;
